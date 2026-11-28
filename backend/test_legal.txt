@@ -1,0 +1,12 @@
+﻿EMPLOYMENT AGREEMENT
+
+This Employment Agreement is entered into between ABC Technologies (Employer) and John Doe (Employee).
+
+1. TERMINATION: Either party may terminate this agreement with 30 days written notice.
+
+2. CONFIDENTIALITY: Employee shall maintain confidentiality of all company information.
+
+3. NOTICE PERIOD: The notice period shall be 30 days from the date of receipt.
+
+4. OBLIGATIONS: Employee shall provide written notice before termination.
+
