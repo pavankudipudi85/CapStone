@@ -1,0 +1,369 @@
+﻿import React, { useState, useEffect, useRef } from 'react';
+import {
+  Menu,
+  Search,
+  Bell,
+  ChevronDown,
+  LogOut,
+  Settings as SettingsIcon,
+  UserCircle,
+  AlertTriangle,
+  HelpCircle,
+  Shield,
+  X,
+  CheckCircle,
+  Clock,
+  FileText,
+  Loader2
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import api from '../../services/api';
+import toast from 'react-hot-toast';
+import './Header.css';
+
+const Header = ({ toggleSidebar, onLogout, user }) => {
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [dismissedIds, setDismissedIds] = useState(() => {
+    try {
+      const stored = localStorage.getItem('dismissedNotifications');
+      return stored ? JSON.parse(stored) : [];
+    } catch { return []; }
+  });
+  const navigate = useNavigate();
+  const dropdownRef = useRef(null);
+  const intervalRef = useRef(null);
+
+  // Current user from props
+  const currentUser = user ? {
+    name: user.full_name || user.email?.split('@')[0] || 'User',
+    role: user.role || 'reviewer',
+    initial: (user.full_name || user.email || 'U')
+      .split(' ')
+      .map(w => w[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2),
+    email: user.email,
+    organization: user.organization,
+  } : {
+    name: 'Guest',
+    role: 'viewer',
+    initial: 'G',
+  };
+
+  // Persist dismissed
+  useEffect(() => {
+    localStorage.setItem('dismissedNotifications', JSON.stringify(dismissedIds));
+  }, [dismissedIds]);
+
+  // Fetch notifications on mount + auto-refresh
+  useEffect(() => {
+    loadNotifications();
+
+    intervalRef.current = setInterval(() => {
+      loadNotifications(true);
+    }, 15000);
+
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, [dismissedIds]);
+
+  // Click outside to close
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setShowNotifications(false);
+      }
+    };
+    if (showNotifications) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => document.removeEventListener('mousedown', handleClickOutside);
+    }
+  }, [showNotifications]);
+
+  const loadNotifications = async (silent = false) => {
+    if (!silent) setIsLoading(true);
+    try {
+      // Read dismissed IDs fresh from localStorage every time
+      let currentDismissed = [];
+      try {
+        const stored = localStorage.getItem('dismissedNotifications');
+        currentDismissed = stored ? JSON.parse(stored) : [];
+      } catch { currentDismissed = []; }
+      
+      // Also update local state to keep in sync
+      if (JSON.stringify(currentDismissed) !== JSON.stringify(dismissedIds)) {
+        setDismissedIds(currentDismissed);
+      }
+
+      const res = await api.getNotifications();
+      const items = (res.notifications || []).filter(
+        n => !currentDismissed.includes(n.id)
+      );
+      setNotifications(items);
+    } catch (err) {
+      console.error('Header notifications load failed:', err);
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  };
+
+  const getIcon = (type, severity) => {
+    if (severity === 'success') return <CheckCircle size={16} color="#22c55e" />;
+    if (severity === 'danger') return <AlertTriangle size={16} color="#ef4444" />;
+    if (severity === 'warning') return <AlertTriangle size={16} color="#f59e0b" />;
+    if (type === 'document_uploaded') return <FileText size={16} color="#4f46e5" />;
+    if (type === 'review_pending') return <Clock size={16} color="#f59e0b" />;
+    return <Bell size={16} color="#6366f1" />;
+  };
+
+  const formatTime = (iso) => {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      const diff = (new Date() - d) / 1000;
+      if (diff < 60) return 'Just now';
+      if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+      if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+      if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+      return d.toLocaleDateString();
+    } catch { return iso; }
+  };
+
+  const unreadCount = notifications.filter(n => !n.read).length;
+
+  const handleLogoutClick = () => {
+    setShowProfileMenu(false);
+    setShowLogoutModal(true);
+  };
+
+  const handleLogoutConfirm = () => {
+    setShowLogoutModal(false);
+    if (onLogout) onLogout();
+  };
+
+  const handleLogoutCancel = () => setShowLogoutModal(false);
+
+  const handleProfileClick = () => {
+    setShowProfileMenu(false);
+    navigate('/profile');
+  };
+
+  const handleSettingsClick = () => {
+    setShowProfileMenu(false);
+    navigate('/settings');
+  };
+
+  const toggleNotifications = () => {
+    const opening = !showNotifications;
+    setShowNotifications(opening);
+    setShowProfileMenu(false);
+    // Always reload when opening to sync with dismissed state
+    if (opening) {
+      loadNotifications(true);
+    }
+  };
+
+  const markAsRead = (id) => {
+    setNotifications(prev =>
+      prev.map(notif => notif.id === id ? { ...notif, read: true } : notif)
+    );
+  };
+
+  const markAllAsRead = () => {
+    setNotifications(prev => prev.map(notif => ({ ...notif, read: true })));
+    toast.success('All marked as read');
+  };
+
+  const clearAll = () => {
+    const allIds = notifications.map(n => n.id);
+    const newDismissed = [...new Set([...dismissedIds, ...allIds])];
+    setDismissedIds(newDismissed);
+    localStorage.setItem('dismissedNotifications', JSON.stringify(newDismissed));
+    setNotifications([]);
+    toast.success('All notifications cleared');
+  };
+
+  const clearNotification = (id) => {
+    setDismissedIds(prev => [...prev, id]);
+    setNotifications(prev => prev.filter(notif => notif.id !== id));
+  };
+
+  const handleNotifClick = (notif) => {
+    markAsRead(notif.id);
+    if (notif.link) {
+      setShowNotifications(false);
+      navigate(notif.link);
+    }
+  };
+
+  const handleViewAllNotifications = () => {
+    setShowNotifications(false);
+    navigate('/notifications');
+  };
+
+  return (
+    <>
+      <header className="header">
+        <div className="header-left">
+          <button className="menu-toggle" onClick={toggleSidebar}>
+            <Menu size={22} />
+          </button>
+          <div className="header-search">
+            <Search size={18} className="search-icon" />
+            <input
+              type="text"
+              placeholder="Search documents, clauses, evidence..."
+              className="search-input"
+            />
+            <kbd className="search-shortcut">⌘K</kbd>
+          </div>
+        </div>
+
+        <div className="header-right">
+          <div className="header-notifications" ref={dropdownRef}>
+            <button className="notif-btn" onClick={toggleNotifications}>
+              <Bell size={20} />
+              {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
+            </button>
+
+            {showNotifications && (
+              <div className="notif-dropdown">
+                <div className="notif-header">
+                  <span className="notif-title">Notifications</span>
+                  <div className="notif-header-actions">
+                    {unreadCount > 0 && (
+                      <button className="notif-mark-all" onClick={markAllAsRead}>
+                        Mark all read
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button className="notif-clear-all" onClick={clearAll}>
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="notif-list">
+                  {isLoading && notifications.length === 0 ? (
+                    <div className="notif-empty">
+                      <Loader2 size={24} className="spin" />
+                      <p>Loading...</p>
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="notif-empty">
+                      <Bell size={32} />
+                      <p>No notifications</p>
+                    </div>
+                  ) : (
+                    notifications.slice(0, 5).map((notif) => (
+                      <div
+                        key={notif.id}
+                        className={`notif-item ${notif.read ? 'read' : 'unread'}`}
+                        onClick={() => handleNotifClick(notif)}
+                      >
+                        <div className="notif-icon">
+                          {getIcon(notif.type, notif.severity)}
+                        </div>
+                        <div className="notif-content">
+                          <div className="notif-item-title">{notif.title}</div>
+                          <div className="notif-message">{notif.message}</div>
+                          <div className="notif-time">{formatTime(notif.timestamp)}</div>
+                        </div>
+                        <button
+                          className="notif-close"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            clearNotification(notif.id);
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="notif-footer">
+                  <button className="notif-view-all" onClick={handleViewAllNotifications}>
+                    View All Notifications
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="header-profile">
+            <button
+              className="profile-btn"
+              onClick={() => {
+                setShowProfileMenu(!showProfileMenu);
+                setShowNotifications(false);
+              }}
+            >
+              <div className="profile-avatar">
+                <span className="avatar-text">{currentUser.initial}</span>
+              </div>
+              <span className="profile-name">{currentUser.name}</span>
+              <ChevronDown size={16} className="profile-chevron" />
+            </button>
+
+            {showProfileMenu && (
+              <div className="profile-dropdown">
+                <div className="dropdown-header">
+                  <div className="dropdown-avatar">
+                    <span className="avatar-text">{currentUser.initial}</span>
+                  </div>
+                  <div className="dropdown-user-info">
+                    <span className="dropdown-user-name">{currentUser.name}</span>
+                    <span className="dropdown-user-role">{currentUser.role}</span>
+                  </div>
+                </div>
+                <div className="dropdown-divider"></div>
+                <div className="dropdown-item" onClick={handleProfileClick}>
+                  <UserCircle size={16} />
+                  <span>My Profile</span>
+                </div>
+                <div className="dropdown-item" onClick={handleSettingsClick}>
+                  <SettingsIcon size={16} />
+                  <span>Settings</span>
+                </div>
+                <div className="dropdown-divider"></div>
+                <div className="dropdown-item logout" onClick={handleLogoutClick}>
+                  <LogOut size={16} />
+                  <span>Logout</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {showLogoutModal && (
+        <div className="logout-modal-overlay" onClick={handleLogoutCancel}>
+          <div className="logout-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="logout-modal-icon">
+              <AlertTriangle size={40} />
+            </div>
+            <h3>Confirm Logout</h3>
+            <p>Are you sure you want to logout? You will be redirected to the login page.</p>
+            <div className="logout-modal-actions">
+              <button className="logout-modal-btn cancel" onClick={handleLogoutCancel}>
+                No
+              </button>
+              <button className="logout-modal-btn confirm" onClick={handleLogoutConfirm}>
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default Header;
